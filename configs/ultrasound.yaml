@@ -1,0 +1,77 @@
+# Default configuration for grayscale ultrasound tasks (Cardiac, Breast, Thyroid).
+seed: 2026
+
+data:
+  modality: ultrasound        # ultrasound (1-channel) or rgb (3-channel)
+  image_size: 256
+  letterbox: true             # preserve aspect ratio and pad to square
+  num_workers: 4
+  primary_ratio: 0.67         # sampling probability for primary source vs. auxiliary source
+
+model:
+  architecture: resnet34      # resnet34 | resnet18 | conv
+  pretrained: true            # set false or pass pretrained_path for offline init
+  pretrained_path: null
+  freeze_backbone_bn: true
+  imagenet_normalization: true
+  structure_channels: 32
+  appearance_dim: 32
+  appearance_width: 32
+  aux_head_width: 64
+  decoder_channels: [256, 192, 128, 96, 64]
+  decoder_blocks: 2
+  gradient_checkpointing: false
+
+stage1:
+  steps: 4000
+  batch_size: 4
+  grad_accum: 4               # effective batch size = 16
+  lr: 2.0e-4
+  weight_decay: 0.01
+  warmup_steps: 500
+  ema_decay: 0.999
+  grad_clip: 1.0
+  amp: bf16                   # bf16 | fp16 | none
+  save_every: 500
+  log_every: 20
+  consistency_warmup: 500
+  consistency_ramp: 1500
+  perturbation_strength: 1.0
+  reference_strategy: nearest_to_mean   # nearest_to_mean | mean
+  loss:
+    reconstruction: 1.0
+    ssim: 0.20
+    edge: 0.20
+    aux_seg: 1.0
+    domain: 0.10
+    style_contrastive: 0.02
+    structure_variance: 0.01
+    paired_structure: 0.50
+    perturbation: 0.20
+    cross_recon: 0.50
+    canonical_invariance: 0.50
+    swap_structure: 0.50
+    swap_appearance: 0.10
+    swap_seg: 0.50
+    swap_cycle: 0.25
+    geometry: 0.10
+
+stage2:
+  steps: 3000
+  batch_size: 2
+  grad_accum: 4               # effective batch size = 8
+  lr: 5.0e-5
+  weight_decay: 0.01
+  warmup_steps: 300
+  ema_decay: 0.999
+  grad_clip: 1.0
+  amp: bf16
+  save_every: 500
+  log_every: 20
+  gate_init: 0.10
+  clean_probability: 0.25
+  perturbation_strength: 1.0
+  harm_weight: 0.50
+  content_weight: 0.10
+  image_weight: 0.10
+  boundary_weight: 0.10

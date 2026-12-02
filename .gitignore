@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Checkpoints, logs, and local outputs
+runs/
+checkpoints/
+outputs/
+logs/
+*.pt
+*.pth
+*.ckpt
+
+# Local datasets
+data/
+datasets/
+
+# OS & Editors
+.DS_Store
+.vscode/
+.idea/
