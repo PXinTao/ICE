@@ -1,6 +1,7 @@
 <div align="center">
 
-<h1>Make Segmenters Robust Again:<br>One Input Corrector for Many Frozen Models Across Unseen Domains</h1>
+<h1>Make Models Robust Again</h1>
+<h3>ICE: Input-Space Calibration for Frozen Segmentation Models Across Unseen Domains</h3>
 
 <p>
   <a href="https://pytorch.org/"><img src="https://img.shields.io/badge/PyTorch-%E2%89%A52.1-EE4C2C?style=flat-square&logo=pytorch&logoColor=white" alt="PyTorch"></a>
@@ -11,25 +12,15 @@
   <img src="assets/overview.jpg" alt="ICE Overview" width="100%">
 </p>
 
-<p><em>
-  <b>ICE</b> decouples imaging-shift adaptation from individual predictor weights into the shared input space.
-  Trained once per task with heterogeneous frozen representative experts, a single input corrector directly transfers to diverse unseen frozen segmentation models without modifying their weights or inference pipelines.
-</em></p>
+<p><em>Stop chasing a shrinking intersection across domains. Unify them at the input.</em></p>
 
 </div>
 
----
+## Why ICE?
 
-## Highlights
+Most domain generalization methods force every predictor to passively search for a domain-invariant *intersection* in feature space. As clinical scanners, centers, and protocols diversify, that intersection tends to shrink, trading away discriminative detail while making every new model re-solve the exact same shift independently.
 
-- **Shared Input-Space Adaptation:** Operates directly in pixel space before each downstream model's native preprocessing, leaving all deployed segmentation experts completely frozen (`0` parameter updates, `8.78 ms` per image on a single GPU).
-- **Two-Stage Disentangled & Multi-Expert Calibration:**
-  1. **Stage 1 (Reference Pretraining):** Disentangles spatial structure ($E_s$) from imaging appearance ($E_a$) using a spatially gated scale-and-shift modulated decoder ($D$) and selects a fixed primary-source reference code ($r$).
-  2. **Stage 2 (Multi-Expert Calibration):** Freezes $E_s, E_a, r$ and calibrates only the shared decoder $D$ and input-adaptive blending gate $\alpha(x)$ via exact **MGDA** across heterogeneous frozen representative experts.
-- **Broad Cross-Domain & Cross-Architecture Reuse:** Improves **132 of 136** external domain-expert combinations across **39** held-out static and video expert configurations spanning **three ultrasound tasks** (cardiac, breast, thyroid) and **natural-image RGB salient object detection (SOD)**.
-- **Plugin-Ready Expert Interface:** No third-party segmentation model repositories are bundled. Wrap any frozen PyTorch / TorchScript predictor in a 10-line [`FrozenExpert`](ice/experts.py) adapter to calibrate or evaluate immediately.
-
----
+**ICE flips the paradigm (`N domains -> 1 unified input -> N frozen models`).** Instead of settling for a shrinking intersection inside individual weights, ICE proactively unifies shifted images in a shared, task-calibrated input space before inference, with zero weight updates and zero test-time optimization. Across four tasks (cardiac, breast, and thyroid ultrasound + natural-image RGB SOD), ICE improves **132/136** external combinations across 39 held-out architectures, and under strict three-way domain separation across 21 cross-source breast experts (including 11 third-party checkpoints), fixed ICE improves **60/63 (+13.74 pp)** unseen pairs. Together, these results offer initial evidence that externalizing domain shift into a shared input layer is practically viable in the wild.
 
 ## Installation
 
@@ -41,9 +32,7 @@ conda activate ice
 pip install -r requirements.txt
 ```
 
----
-
-## Data Preparation
+## Data
 
 ### Public Datasets
 
@@ -58,29 +47,22 @@ Organize each domain folder with matched image and binary mask stems:
 
 ```text
 data/
-├── primary_source/             # Primary labeled source domain (used to compute reference code r)
-│   ├── images/
-│   │   ├── case_0001.png
-│   │   └── ...
-│   └── masks/
-│       ├── case_0001.png
-│       └── ...
-├── aux_source/                 # Optional auxiliary source domain (masks optional in Stage 1)
+├── primary_source/   # Primary labeled source domain (defines reference code r)
 │   ├── images/
 │   └── masks/
-└── external_test/              # Unseen external domain for inference / evaluation
+├── aux_source/       # Optional auxiliary source domain (masks optional in Stage 1)
+│   ├── images/
+│   └── masks/
+└── external_test/    # Unseen external domain for inference / evaluation
     ├── images/
     └── masks/
 ```
 
----
-
 ## Plugging In Frozen Experts
 
-ICE intentionally avoids bundling third-party segmentation architectures. To calibrate Stage 2 or evaluate held-out models, wrap any frozen PyTorch model in a small module (e.g., `my_experts.py`):
+No third-party model repositories are bundled. Wrap any frozen PyTorch model in a small module (e.g., `my_experts.py`), subclass [`FrozenExpert`](ice/experts.py), or pass TorchScript models via `torchscript:/path/to/model.ts`:
 
 ```python
-import torch
 from ice.experts import TorchModuleExpert
 
 def build_my_unet():
@@ -89,19 +71,15 @@ def build_my_unet():
         name="unet",
         model=model,
         input_size=256,
-        in_channels=3,                       # automatically adapts 1-ch ultrasound if needed
-        mean=(0.485, 0.456, 0.406),          # keep each expert's native preprocessing intact
+        in_channels=3,                       # adapts 1-ch ultrasound automatically
+        mean=(0.485, 0.456, 0.406),          # preserves native preprocessing
         std=(0.229, 0.224, 0.225),
     )
 ```
 
-You can also subclass [`FrozenExpert`](ice/experts.py) directly for custom preprocessing or pass exported TorchScript models via `torchscript:/path/to/model.ts`.
-
----
-
 ## Quickstart
 
-### 1. Stage 1 — Reference Pretraining ($G_0$)
+### 1. Stage 1: Reference Pretraining ($G_0$)
 
 ```bash
 # Ultrasound (Cardiac / Breast / Thyroid)
@@ -119,11 +97,7 @@ python train_stage1.py \
   --output-dir runs/sod_stage1
 ```
 
-This saves the EMA checkpoint `stage1_final.pt` together with the fixed primary-source reference appearance code $r$.
-
-### 2. Stage 2 — Multi-Expert MGDA Calibration
-
-Pass two or more heterogeneous frozen representative experts via `--experts`:
+### 2. Stage 2: Multi-Expert MGDA Calibration
 
 ```bash
 python train_stage2.py \
@@ -135,9 +109,9 @@ python train_stage2.py \
   --output-dir runs/ultrasound_ice
 ```
 
-Only the shared decoder $D$ and input-adaptive blending gate $\alpha(x)$ are updated; all encoder weights, BatchNorm statistics, and expert weights remain strictly frozen. The final calibrated EMA checkpoint is saved to `runs/ultrasound_ice/ice_final.pt`.
+Only the shared decoder $D$ and input-adaptive blending gate $\alpha(x)$ are updated; encoders, BatchNorm statistics, and expert weights stay frozen.
 
-### 3. Inference — Correct Unseen-Domain Images
+### 3. Inference on Unseen Domains
 
 ```bash
 python infer.py \
@@ -147,8 +121,6 @@ python infer.py \
   --save-alpha-csv outputs/external_alpha.csv
 ```
 
-Single-image inference is also supported by passing an image file path to `--input` and `--output`.
-
 ### 4. Evaluate Held-Out Frozen Experts (`Raw` vs. `+ICE`)
 
 ```bash
@@ -157,8 +129,6 @@ python eval_experts.py \
   --data-dir data/external_test \
   --experts my_experts:build_heldout_a my_experts:build_heldout_b
 ```
-
----
 
 ## License
 
